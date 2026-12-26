@@ -75,6 +75,20 @@ HTML_PAGE = """<!doctype html>
     }
     .meta { font-size: 13px; color: var(--soft); margin-bottom: 10px; }
     audio { width: 100%; }
+    .loader {
+      margin-top: 18px; padding: 18px; border: 2px solid var(--ink);
+      border-radius: 16px; background: #FFF4D4; box-shadow: 4px 4px 0 var(--ink);
+      display: none; align-items: center; gap: 14px;
+    }
+    .loader.show { display: flex; }
+    .spinner {
+      width: 30px; height: 30px; flex-shrink: 0;
+      border: 3.5px solid rgba(20,27,41,0.18); border-top-color: var(--accent);
+      border-radius: 50%; animation: spin 0.75s linear infinite;
+    }
+    .loader-title { font-weight: 800; font-size: 14px; margin-bottom: 2px; }
+    .loader-sub { font-size: 12.5px; color: var(--soft); }
+    @keyframes spin { to { transform: rotate(360deg); } }
     @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -106,6 +120,14 @@ HTML_PAGE = """<!doctype html>
 
       <button id="go" type="button">Buat Suara Sekarang</button>
 
+      <div id="loader" class="loader" role="status" aria-live="polite">
+        <div class="spinner" aria-hidden="true"></div>
+        <div>
+          <div id="loader-title" class="loader-title">Sedang memproses suara...</div>
+          <div id="loader-sub" class="loader-sub">Waktu berjalan: <span id="timer">0</span> detik · Mohon tunggu sebentar</div>
+        </div>
+      </div>
+
       <div id="out" class="out">
         <div id="meta" class="meta"></div>
         <audio id="player" controls></audio>
@@ -129,9 +151,24 @@ HTML_PAGE = """<!doctype html>
     document.getElementById("go").addEventListener("click", async () => {
       const btn = document.getElementById("go");
       const out = document.getElementById("out");
+      const loader = document.getElementById("loader");
+      const loaderTitle = document.getElementById("loader-title");
+      const timerEl = document.getElementById("timer");
       const meta = document.getElementById("meta");
       const player = document.getElementById("player");
-      btn.disabled = true; btn.textContent = "Sedang menyintesis suara...";
+
+      btn.disabled = true; btn.textContent = "Sedang Memproses...";
+      out.style.display = "none";
+      loader.classList.add("show");
+      let secs = 0;
+      timerEl.textContent = "0";
+      loaderTitle.textContent = "Menyiapkan teks & sampel suara...";
+      const iv = setInterval(() => {
+        secs++;
+        timerEl.textContent = String(secs);
+        if (secs === 2) loaderTitle.textContent = "Menyintesis audio 24 kHz di CPU...";
+        if (secs === 8) loaderTitle.textContent = "Hampir selesai, merapikan & menormalkan audio...";
+      }, 1000);
 
       let refB64 = null, refName = null;
       const file = document.getElementById("ref").files[0];
@@ -165,6 +202,8 @@ HTML_PAGE = """<!doctype html>
       } catch (e) {
         alert("Error: " + e.message);
       } finally {
+        clearInterval(iv);
+        loader.classList.remove("show");
         btn.disabled = false; btn.textContent = "Buat Suara Sekarang";
       }
     });
