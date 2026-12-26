@@ -1,0 +1,4 @@
+pokka-tts
+soundfile
+numpy
+scipy
