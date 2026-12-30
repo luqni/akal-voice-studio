@@ -26,12 +26,12 @@ VOICES_DIR = Path(__file__).resolve().parent / "voices"
 SFX_DIR = Path(__file__).resolve().parent / "sfx"
 
 _EMOTION_PRESETS = {
-    "neutral": {"rate": 1.0, "volume": 1.0, "temp_delta": 0.0, "whisper": False},
-    "excited": {"rate": 1.08, "volume": 1.12, "temp_delta": 0.15, "whisper": False},
-    "calm": {"rate": 0.90, "volume": 0.95, "temp_delta": -0.10, "whisper": False},
-    "sad": {"rate": 0.85, "volume": 0.88, "temp_delta": -0.08, "whisper": False},
-    "serious": {"rate": 0.94, "volume": 1.05, "temp_delta": -0.08, "whisper": False},
-    "whisper": {"rate": 0.93, "volume": 0.82, "temp_delta": -0.10, "whisper": True},
+    "neutral": {"rate": 1.0, "volume": 1.0, "pitch": 0.0, "temp_delta": 0.0, "whisper": False},
+    "excited": {"rate": 1.08, "volume": 1.22, "pitch": 1.6, "temp_delta": 0.20, "whisper": False},
+    "calm": {"rate": 0.90, "volume": 0.92, "pitch": -1.0, "temp_delta": -0.05, "whisper": False},
+    "sad": {"rate": 0.85, "volume": 0.80, "pitch": -1.5, "temp_delta": -0.05, "whisper": False},
+    "serious": {"rate": 0.94, "volume": 1.08, "pitch": -1.2, "temp_delta": -0.05, "whisper": False},
+    "whisper": {"rate": 0.92, "volume": 0.45, "pitch": 0.5, "temp_delta": -0.08, "whisper": True},
 }
 
 
@@ -134,6 +134,7 @@ class AkalVoiceEngine:
         crossfade_ms: int = 35,
         pause_ms: int = 75,
         pause_after: list[int] | None = None,
+        segment_gains: list[float] | None = None,
     ) -> np.ndarray:
         if not chunks:
             return np.zeros(0, dtype=np.float32)
@@ -141,15 +142,20 @@ class AkalVoiceEngine:
         if not trimmed:
             return np.zeros(0, dtype=np.float32)
         if len(trimmed) == 1:
-            return trimmed[0]
+            g0 = segment_gains[0] if segment_gains else 1.0
+            return np.clip(trimmed[0] * g0, -0.98, 0.98).astype(np.float32)
 
-        # Match RMS loudness across segments so transitions never jump in volume
+        # Match baseline RMS across chunks, then apply intentional SSML/emotion gain
         ref_rms = float(np.sqrt(np.mean(trimmed[0] ** 2))) + 1e-6
-        matched = [trimmed[0]]
-        for seg in trimmed[1:]:
-            seg_rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-6
-            gain = np.clip(ref_rms / seg_rms, 0.7, 1.4)
-            matched.append(seg * gain)
+        matched = []
+        for idx, seg in enumerate(trimmed):
+            if idx == 0:
+                base = seg
+            else:
+                seg_rms = float(np.sqrt(np.mean(seg ** 2))) + 1e-6
+                base = seg * float(np.clip(ref_rms / seg_rms, 0.7, 1.4))
+            ssml_gain = segment_gains[idx] if (segment_gains and idx < len(segment_gains)) else 1.0
+            matched.append(np.clip(base * ssml_gain, -0.98, 0.98).astype(np.float32))
 
         fade_len = int(self.sample_rate * crossfade_ms / 1000.0)
         parts = []
@@ -171,16 +177,21 @@ class AkalVoiceEngine:
         self,
         wav_np: np.ndarray,
         rate: float = 1.0,
-        volume_gain: float = 1.0,
+        pitch_semitones: float = 0.0,
         whisper: bool = False,
     ) -> np.ndarray:
         out = wav_np
         filters: list[str] = []
-        if abs(rate - 1.0) > 0.03 and len(out) > int(0.15 * self.sample_rate):
+        if abs(pitch_semitones) > 0.1 and len(out) > int(0.15 * self.sample_rate):
+            factor = 2.0 ** (float(np.clip(pitch_semitones, -4.0, 4.0)) / 12.0)
+            new_sr = int(round(self.sample_rate * factor))
+            tempo_comp = float(np.clip(rate / factor, 0.5, 2.0))
+            filters.append(f"asetrate={new_sr},aresample={self.sample_rate},atempo={tempo_comp:.3f}")
+        elif abs(rate - 1.0) > 0.03 and len(out) > int(0.15 * self.sample_rate):
             atempo = float(np.clip(rate, 0.6, 1.6))
             filters.append(f"atempo={atempo:.3f}")
         if whisper and len(out) > int(0.10 * self.sample_rate):
-            filters.append("highpass=f=300,lowpass=f=4200")
+            filters.append("highpass=f=500,lowpass=f=3400")
 
         if filters:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fin, tempfile.NamedTemporaryFile(
@@ -203,8 +214,6 @@ class AkalVoiceEngine:
                     if os.path.exists(p):
                         os.remove(p)
 
-        if abs(volume_gain - 1.0) > 0.02:
-            out = np.clip(out * float(volume_gain), -0.98, 0.98).astype(np.float32)
         return out
 
     def _load_event_clip(self, event_name: str) -> np.ndarray | None:
@@ -264,8 +273,9 @@ class AkalVoiceEngine:
             items = parse_ssml(text, default_lang=lang)
             raw_chunks: list[np.ndarray] = []
             pause_after: list[int] = []
+            segment_gains: list[float] = []
             clean_parts: list[str] = []
-            seg_temp = min(temp, 0.35) if bilingual_ar else temp
+            seg_temp = min(temp, 0.40) if bilingual_ar else temp
 
             for item in items:
                 if item.kind == "break":
@@ -277,6 +287,7 @@ class AkalVoiceEngine:
                     if clip is not None and len(clip) > 0:
                         raw_chunks.append(clip)
                         pause_after.append(75)
+                        segment_gains.append(1.0)
                     elif pause_after:
                         pause_after[-1] += item.pause_ms
                     continue
@@ -284,6 +295,7 @@ class AkalVoiceEngine:
                 emo = _EMOTION_PRESETS.get(item.emotion, _EMOTION_PRESETS["neutral"])
                 eff_rate = float(np.clip(item.rate * emo["rate"], 0.6, 1.6))
                 eff_vol = float(np.clip(item.volume_gain * emo["volume"], 0.3, 2.0))
+                eff_pitch = float(emo["pitch"])
                 eff_temp = float(np.clip(seg_temp + emo["temp_delta"], 0.30, 0.90))
 
                 item_lang = item.lang or lang
@@ -301,15 +313,18 @@ class AkalVoiceEngine:
                     chunk = self._apply_prosody_audio(
                         chunk,
                         rate=eff_rate,
-                        volume_gain=eff_vol,
+                        pitch_semitones=eff_pitch,
                         whisper=bool(emo["whisper"]),
                     )
                     raw_chunks.append(chunk)
                     pause_after.append(75)
+                    segment_gains.append(eff_vol)
                     clean_parts.append(sub_text)
 
             clean_text = " ".join(clean_parts).strip()
-            wav_np = self._trim_and_normalize(self._stitch_segments(raw_chunks, pause_after=pause_after))
+            wav_np = self._trim_and_normalize(
+                self._stitch_segments(raw_chunks, pause_after=pause_after, segment_gains=segment_gains)
+            )
         elif normalize and lang == "id" and bilingual_ar:
             segments = segment_bilingual_tts(text)
             clean_text = " ".join(s for _, s in segments)
