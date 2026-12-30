@@ -220,7 +220,19 @@ def _walk_node(
         _walk_node(child, lang=cur_lang, rate=cur_rate, volume_gain=cur_vol, emotion=cur_emotion, out=out)
 
     if node.tail and node.tail.strip():
-        out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
+        tail_txt = node.tail.strip()
+        if out and out[-1].kind == "text" and not re.search(r"[A-Za-z0-9\u0600-\u06FF]", tail_txt):
+            prev = out[-1]
+            out[-1] = SSMLItem(
+                kind="text",
+                text=prev.text + tail_txt,
+                lang=prev.lang,
+                rate=prev.rate,
+                volume_gain=prev.volume_gain,
+                emotion=prev.emotion,
+            )
+        elif re.search(r"[A-Za-z0-9\u0600-\u06FF]", tail_txt):
+            out.append(SSMLItem(kind="text", text=tail_txt, lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
 
 
 def parse_ssml(text: str, default_lang: str | None = None) -> list[SSMLItem]:

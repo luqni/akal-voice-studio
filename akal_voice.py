@@ -31,7 +31,7 @@ _EMOTION_PRESETS = {
     "calm": {"rate": 0.90, "volume": 0.95, "temp_delta": -0.10, "whisper": False},
     "sad": {"rate": 0.85, "volume": 0.88, "temp_delta": -0.08, "whisper": False},
     "serious": {"rate": 0.94, "volume": 1.05, "temp_delta": -0.08, "whisper": False},
-    "whisper": {"rate": 0.93, "volume": 0.65, "temp_delta": -0.10, "whisper": True},
+    "whisper": {"rate": 0.93, "volume": 0.82, "temp_delta": -0.10, "whisper": True},
 }
 
 
@@ -180,7 +180,7 @@ class AkalVoiceEngine:
             atempo = float(np.clip(rate, 0.6, 1.6))
             filters.append(f"atempo={atempo:.3f}")
         if whisper and len(out) > int(0.10 * self.sample_rate):
-            filters.append("highpass=f=450,lowpass=f=3600")
+            filters.append("highpass=f=300,lowpass=f=4200")
 
         if filters:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fin, tempfile.NamedTemporaryFile(
@@ -295,7 +295,7 @@ class AkalVoiceEngine:
                     sub_segs = [(item_lang, item.text)]
 
                 for sub_lang, sub_text in sub_segs:
-                    if not sub_text.strip():
+                    if not sub_text.strip() or not any(ch.isalnum() for ch in sub_text):
                         continue
                     chunk = self._generate_segment(sub_text, sub_lang, eff_temp, resolved_voice)
                     chunk = self._apply_prosody_audio(
