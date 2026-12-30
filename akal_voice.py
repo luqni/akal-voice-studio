@@ -27,11 +27,11 @@ SFX_DIR = Path(__file__).resolve().parent / "sfx"
 
 _EMOTION_PRESETS = {
     "neutral": {"rate": 1.0, "volume": 1.0, "pitch": 0.0, "temp_delta": 0.0, "whisper": False},
-    "excited": {"rate": 1.08, "volume": 1.22, "pitch": 1.6, "temp_delta": 0.20, "whisper": False},
-    "calm": {"rate": 0.90, "volume": 0.92, "pitch": -1.0, "temp_delta": -0.05, "whisper": False},
-    "sad": {"rate": 0.85, "volume": 0.80, "pitch": -1.5, "temp_delta": -0.05, "whisper": False},
-    "serious": {"rate": 0.94, "volume": 1.08, "pitch": -1.2, "temp_delta": -0.05, "whisper": False},
-    "whisper": {"rate": 0.92, "volume": 0.45, "pitch": 0.5, "temp_delta": -0.08, "whisper": True},
+    "excited": {"rate": 1.05, "volume": 1.12, "pitch": 0.0, "temp_delta": 0.22, "whisper": False},
+    "calm": {"rate": 0.92, "volume": 0.95, "pitch": 0.0, "temp_delta": -0.05, "whisper": False},
+    "sad": {"rate": 0.88, "volume": 0.88, "pitch": 0.0, "temp_delta": -0.05, "whisper": False},
+    "serious": {"rate": 0.95, "volume": 1.05, "pitch": 0.0, "temp_delta": -0.05, "whisper": False},
+    "whisper": {"rate": 0.94, "volume": 0.68, "pitch": 0.0, "temp_delta": -0.05, "whisper": True},
 }
 
 
@@ -103,11 +103,11 @@ class AkalVoiceEngine:
             rms = np.sqrt(np.mean(frames ** 2, axis=1))
             noise_floor = float(np.percentile(rms, 20))
             peak_rms = float(np.max(rms))
-            thresh = max(0.038, noise_floor * 1.8, peak_rms * 0.22)
+            thresh = max(0.012, noise_floor * 1.5, peak_rms * 0.04)
             active = np.where(rms > thresh)[0]
             if len(active) > 0:
                 pad_pre = int(0.15 * self.sample_rate)
-                pad_post = int(0.22 * self.sample_rate)
+                pad_post = int(0.35 * self.sample_rate)
                 start_idx = max(0, int(active[0]) * win - pad_pre)
                 end_idx = min(len(wav_np), (int(active[-1]) + 1) * win + pad_post)
                 wav_np = wav_np[start_idx:end_idx]
@@ -123,8 +123,8 @@ class AkalVoiceEngine:
             return wav_np
         non_sil = np.where(np.abs(wav_np) > 0.015)[0]
         if len(non_sil) > 0:
-            pad_pre = int(0.03 * self.sample_rate)
-            pad_post = int(0.05 * self.sample_rate)
+            pad_pre = int(0.05 * self.sample_rate)
+            pad_post = int(0.18 * self.sample_rate)
             return wav_np[max(0, int(non_sil[0]) - pad_pre):min(len(wav_np), int(non_sil[-1]) + pad_post)]
         return wav_np
 
@@ -270,7 +270,28 @@ class AkalVoiceEngine:
             resolved_voice = "id"
 
         if has_ssml(text):
-            items = parse_ssml(text, default_lang=lang)
+            raw_items = parse_ssml(text, default_lang=lang)
+            # Merge adjacent text items that share the same (lang, rate, volume_gain, emotion)
+            items = []
+            for it in raw_items:
+                if (
+                    it.kind == "text"
+                    and items
+                    and items[-1].kind == "text"
+                    and (items[-1].lang, items[-1].rate, items[-1].volume_gain, items[-1].emotion)
+                    == (it.lang, it.rate, it.volume_gain, it.emotion)
+                ):
+                    prev = items[-1]
+                    items[-1] = type(it)(
+                        kind="text",
+                        text=f"{prev.text} {it.text}".strip(),
+                        lang=prev.lang,
+                        rate=prev.rate,
+                        volume_gain=prev.volume_gain,
+                        emotion=prev.emotion,
+                    )
+                else:
+                    items.append(it)
             raw_chunks: list[np.ndarray] = []
             pause_after: list[int] = []
             segment_gains: list[float] = []
