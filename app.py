@@ -99,8 +99,16 @@ HTML_PAGE = """<!doctype html>
       <h1>Akal-Voice-ID Studio</h1>
       <p class="sub">Text-to-Speech Bahasa Indonesia &amp; Islami + 5-Second Voice Cloning lokal tanpa internet.</p>
 
-      <label for="text">Teks Bahasa Indonesia / Islami</label>
+      <label for="text">Teks Bahasa Indonesia / Islami (Mendukung SSML)</label>
       <textarea id="text" rows="4">Assalamualaikum warahmatullahi wabarakatuh. Suhu ruangan 28°C dengan kelembaban 65%, total tagihan Rp 250.000 pukul 08:30 WIB.</textarea>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;align-items:center;">
+        <span style="font-size:11.5px;color:#94a3b8;">SSML Cepat:</span>
+        <button type="button" onclick="insertSSML('break')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Jeda 0.6s</button>
+        <button type="button" onclick="insertSSML('prosody')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Pelan &amp; Tegas</button>
+        <button type="button" onclick="insertSSML('digits')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Eja Angka</button>
+        <button type="button" onclick="insertSSML('ar')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Arab</button>
+        <button type="button" onclick="insertSSML('sample')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#312e81;border:1px solid #4f46e5;">Isi Contoh SSML</button>
+      </div>
 
       <div class="row">
         <div>
@@ -138,6 +146,25 @@ HTML_PAGE = """<!doctype html>
     const tempEl = document.getElementById("temp");
     const tempVal = document.getElementById("temp-val");
     tempEl.addEventListener("input", () => { tempVal.textContent = tempEl.value; });
+
+    function insertSSML(kind) {
+      const el = document.getElementById("text");
+      if (kind === "sample") {
+        el.value = '<speak>Assalamualaikum. <break time="600ms"/> <prosody rate="0.85" volume="+15%">Kode verifikasi Anda adalah</prosody> <say-as interpret-as="digits">407</say-as>.</speak>';
+        return;
+      }
+      const snippets = {
+        break: ' <break time="600ms"/> ',
+        prosody: '<prosody rate="0.85" volume="+15%">teks pelan dan tegas</prosody>',
+        digits: '<say-as interpret-as="digits">407</say-as>',
+        ar: '<lang xml:lang="ar">بسم الله</lang>'
+      };
+      const add = snippets[kind] || "";
+      const start = el.selectionStart || el.value.length;
+      const end = el.selectionEnd || el.value.length;
+      el.value = el.value.slice(0, start) + add + el.value.slice(end);
+      el.focus();
+    }
 
     fetch("/api/voices").then(r => r.json()).then(d => {
       const sel = document.getElementById("voice");
