@@ -107,6 +107,10 @@ HTML_PAGE = """<!doctype html>
         <button type="button" onclick="insertSSML('prosody')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Pelan &amp; Tegas</button>
         <button type="button" onclick="insertSSML('digits')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Eja Angka</button>
         <button type="button" onclick="insertSSML('ar')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">+ Arab</button>
+        <button type="button" onclick="insertSSML('whisper')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">[whisper]</button>
+        <button type="button" onclick="insertSSML('excited')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">[excited]</button>
+        <button type="button" onclick="insertSSML('calm')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">[calm]</button>
+        <button type="button" onclick="insertSSML('laugh')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#1e293b;border:1px solid #334155;">[laugh]</button>
         <button type="button" onclick="insertSSML('sample')" style="width:auto;margin:0;padding:4px 9px;font-size:11.5px;border-radius:999px;background:#312e81;border:1px solid #4f46e5;">Isi Contoh SSML</button>
       </div>
 
@@ -157,7 +161,11 @@ HTML_PAGE = """<!doctype html>
         break: ' <break time="600ms"/> ',
         prosody: '<prosody rate="0.85" volume="+15%">teks pelan dan tegas</prosody>',
         digits: '<say-as interpret-as="digits">407</say-as>',
-        ar: '<lang xml:lang="ar">بسم الله</lang>'
+        ar: '<lang xml:lang="ar">بسم الله</lang>',
+        whisper: '[whisper]rahasia sebentar ya[/whisper]',
+        excited: '[excited]Alhamdulillah berhasil![/excited]',
+        calm: '[calm]Tenang, mari kita bahas pelan-pelan.[/calm]',
+        laugh: ' [laugh] '
       };
       const add = snippets[kind] || "";
       const start = el.selectionStart || el.value.length;

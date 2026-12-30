@@ -1,8 +1,10 @@
-"""SSML Level 1 parser for Akal-Voice-ID (zero retrain required).
+"""SSML Level 1 & Level 2 (Emotion/Event Tags) parser for Akal-Voice-ID.
 
-Supports <speak>, <break>, <prosody rate/volume>, <emphasis>, <say-as>,
-<lang xml:lang="...">, and safely strips unsupported tags so they are never
-spoken aloud.
+Level 1: <speak>, <break>, <prosody rate/volume>, <emphasis>, <say-as>, <lang>.
+Level 2: <emotion type="...">, [whisper]...[/whisper], [excited]...[/excited],
+         [calm]...[/calm], [sad]...[/sad], and inline events [laugh], [sigh],
+         [chuckle], [gasp], [cough].
+Unsupported tags are stripped cleanly so they are never spoken aloud.
 """
 
 from __future__ import annotations
@@ -13,6 +15,10 @@ from dataclasses import dataclass
 
 _BREAK_TIME_RE = re.compile(r"^\s*([\d.]+)\s*(ms|s)?\s*$", re.IGNORECASE)
 _TAG_LIKE_RE = re.compile(r"<[^>]+>")
+_BRACKET_EVENT_RE = re.compile(r"\[(laugh|chuckle|sigh|gasp|cough|throat_clear)\]", re.IGNORECASE)
+_BRACKET_EMOTION_OPEN_RE = re.compile(r"\[(whisper|excited|calm|sad|serious)\]", re.IGNORECASE)
+_BRACKET_EMOTION_CLOSE_RE = re.compile(r"\[/(whisper|excited|calm|sad|serious)\]", re.IGNORECASE)
+_ANY_BRACKET_TAG_RE = re.compile(r"\[/?[a-z_]{2,20}\]", re.IGNORECASE)
 
 _STRENGTH_MS = {
     "none": 0,
@@ -53,19 +59,39 @@ _DIGIT_ID = {
     "9": "sembilan",
 }
 
+_VALID_EMOTIONS = frozenset({"neutral", "excited", "calm", "sad", "serious", "whisper"})
+
 
 @dataclass(frozen=True)
 class SSMLItem:
-    kind: str  # "text" | "break"
+    kind: str  # "text" | "break" | "event"
     text: str = ""
     lang: str | None = None
     rate: float = 1.0
     volume_gain: float = 1.0
     pause_ms: int = 0
+    emotion: str = "neutral"
+    event_name: str = ""
 
 
 def has_ssml(text: str) -> bool:
-    return bool(text and "<" in text and ">" in text and _TAG_LIKE_RE.search(text))
+    if not text:
+        return False
+    return bool(
+        ("<" in text and ">" in text and _TAG_LIKE_RE.search(text))
+        or ("[" in text and "]" in text and (
+            _BRACKET_EVENT_RE.search(text)
+            or _BRACKET_EMOTION_OPEN_RE.search(text)
+        ))
+    )
+
+
+def _preprocess_bracket_tags(raw: str) -> str:
+    """Convert Level-2 bracket tags ([laugh], [whisper]...[/whisper]) into XML elements."""
+    out = _BRACKET_EVENT_RE.sub(lambda m: f'<event name="{m.group(1).lower()}"/>', raw)
+    out = _BRACKET_EMOTION_OPEN_RE.sub(lambda m: f'<emotion type="{m.group(1).lower()}">', out)
+    out = _BRACKET_EMOTION_CLOSE_RE.sub("</emotion>", out)
+    return _ANY_BRACKET_TAG_RE.sub(" ", out)
 
 
 def _parse_break_ms(attrib: dict[str, str]) -> int:
@@ -134,6 +160,7 @@ def _walk_node(
     lang: str | None,
     rate: float,
     volume_gain: float,
+    emotion: str,
     out: list[SSMLItem],
 ) -> None:
     tag = _local_tag(node.tag)
@@ -141,12 +168,21 @@ def _walk_node(
     if tag == "break":
         out.append(SSMLItem(kind="break", pause_ms=_parse_break_ms(node.attrib)))
         if node.tail and node.tail.strip():
-            out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain))
+            out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
+        return
+
+    if tag == "event":
+        ev = (node.attrib.get("name") or "").strip().lower()
+        if ev:
+            out.append(SSMLItem(kind="event", event_name=ev, pause_ms=250))
+        if node.tail and node.tail.strip():
+            out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
         return
 
     cur_lang = lang
     cur_rate = rate
     cur_vol = volume_gain
+    cur_emotion = emotion
 
     if tag == "prosody":
         cur_rate = _parse_rate(node.attrib.get("rate"), rate)
@@ -154,6 +190,10 @@ def _walk_node(
     elif tag == "emphasis":
         lvl = node.attrib.get("level", "moderate").strip().lower()
         cur_vol = min(2.0, volume_gain * (1.18 if lvl == "strong" else 1.08))
+    elif tag == "emotion":
+        emo = (node.attrib.get("type") or node.attrib.get("name") or "neutral").strip().lower()
+        if emo in _VALID_EMOTIONS:
+            cur_emotion = emo
     elif tag == "lang":
         raw_lang = (
             node.attrib.get("{http://www.w3.org/XML/1998/namespace}lang")
@@ -168,36 +208,37 @@ def _walk_node(
         inner = "".join(node.itertext()).strip()
         if inner:
             spoken = _apply_say_as(inner, node.attrib.get("interpret-as", ""))
-            out.append(SSMLItem(kind="text", text=spoken, lang=cur_lang, rate=cur_rate, volume_gain=cur_vol))
+            out.append(SSMLItem(kind="text", text=spoken, lang=cur_lang, rate=cur_rate, volume_gain=cur_vol, emotion=cur_emotion))
         if node.tail and node.tail.strip():
-            out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain))
+            out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
         return
 
     if node.text and node.text.strip():
-        out.append(SSMLItem(kind="text", text=node.text.strip(), lang=cur_lang, rate=cur_rate, volume_gain=cur_vol))
+        out.append(SSMLItem(kind="text", text=node.text.strip(), lang=cur_lang, rate=cur_rate, volume_gain=cur_vol, emotion=cur_emotion))
 
     for child in node:
-        _walk_node(child, lang=cur_lang, rate=cur_rate, volume_gain=cur_vol, out=out)
+        _walk_node(child, lang=cur_lang, rate=cur_rate, volume_gain=cur_vol, emotion=cur_emotion, out=out)
 
     if node.tail and node.tail.strip():
-        out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain))
+        out.append(SSMLItem(kind="text", text=node.tail.strip(), lang=lang, rate=rate, volume_gain=volume_gain, emotion=emotion))
 
 
 def parse_ssml(text: str, default_lang: str | None = None) -> list[SSMLItem]:
-    """Parse SSML text into ordered text/break items; falls back safely on malformed XML."""
+    """Parse SSML Level 1+2 text into ordered items; strips malformed tags safely."""
     raw = (text or "").strip()
     if not raw:
         return []
     if not has_ssml(raw):
         return [SSMLItem(kind="text", text=raw, lang=default_lang)]
 
-    wrapped = raw if re.match(r"^\s*<speak\b", raw, re.IGNORECASE) else f"<speak>{raw}</speak>"
+    prepped = _preprocess_bracket_tags(raw)
+    wrapped = prepped if re.match(r"^\s*<speak\b", prepped, re.IGNORECASE) else f"<speak>{prepped}</speak>"
     try:
         root = ET.fromstring(wrapped)
         items: list[SSMLItem] = []
-        _walk_node(root, lang=default_lang, rate=1.0, volume_gain=1.0, out=items)
-        return [it for it in items if (it.kind == "break" or it.text)]
+        _walk_node(root, lang=default_lang, rate=1.0, volume_gain=1.0, emotion="neutral", out=items)
+        return [it for it in items if (it.kind in {"break", "event"} or it.text)]
     except ET.ParseError:
-        stripped = _TAG_LIKE_RE.sub(" ", raw)
+        stripped = _TAG_LIKE_RE.sub(" ", prepped)
         stripped = re.sub(r"\s+", " ", stripped).strip()
         return [SSMLItem(kind="text", text=stripped, lang=default_lang)] if stripped else []

@@ -1,4 +1,4 @@
-"""Unit tests for Akal-Voice-ID SSML Level 1 parser."""
+"""Unit tests for Akal-Voice-ID SSML Level 1 & Level 2 parser."""
 
 from __future__ import annotations
 
@@ -31,8 +31,6 @@ class TestSSMLParser(unittest.TestCase):
             '</speak>'
         )
         items = parse_ssml(ssml, default_lang="id")
-        kinds = [it.kind for it in items]
-        self.assertIn("break", kinds)
         brk = next(it for it in items if it.kind == "break")
         self.assertEqual(brk.pause_ms, 600)
 
@@ -45,6 +43,19 @@ class TestSSMLParser(unittest.TestCase):
 
         ar = next(it for it in items if "بسم الله" in it.text)
         self.assertEqual(ar.lang, "ar")
+
+    def test_level2_bracket_emotions_and_events(self) -> None:
+        txt = "[whisper]Rahasia ya.[/whisper] [laugh] [excited]Selamat pagi![/excited]"
+        self.assertTrue(has_ssml(txt))
+        items = parse_ssml(txt, default_lang="id")
+        whisp = next(it for it in items if "Rahasia" in it.text)
+        self.assertEqual(whisp.emotion, "whisper")
+
+        ev = next(it for it in items if it.kind == "event")
+        self.assertEqual(ev.event_name, "laugh")
+
+        exc = next(it for it in items if "Selamat pagi" in it.text)
+        self.assertEqual(exc.emotion, "excited")
 
     def test_malformed_ssml_strips_tags_safely(self) -> None:
         items = parse_ssml("<speak>Halo <unclosed> dunia", default_lang="id")

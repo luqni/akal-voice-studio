@@ -23,6 +23,16 @@ from ssml_parser import has_ssml, parse_ssml
 
 AUDIO_EXTS = {".wav", ".ogg", ".oga", ".mp3", ".flac", ".m4a", ".opus"}
 VOICES_DIR = Path(__file__).resolve().parent / "voices"
+SFX_DIR = Path(__file__).resolve().parent / "sfx"
+
+_EMOTION_PRESETS = {
+    "neutral": {"rate": 1.0, "volume": 1.0, "temp_delta": 0.0, "whisper": False},
+    "excited": {"rate": 1.08, "volume": 1.12, "temp_delta": 0.15, "whisper": False},
+    "calm": {"rate": 0.90, "volume": 0.95, "temp_delta": -0.10, "whisper": False},
+    "sad": {"rate": 0.85, "volume": 0.88, "temp_delta": -0.08, "whisper": False},
+    "serious": {"rate": 0.94, "volume": 1.05, "temp_delta": -0.08, "whisper": False},
+    "whisper": {"rate": 0.93, "volume": 0.65, "temp_delta": -0.10, "whisper": True},
+}
 
 
 class AkalVoiceEngine:
@@ -157,10 +167,22 @@ class AkalVoiceEngine:
                     parts.append(np.zeros(int(self.sample_rate * gap_ms / 1000.0), dtype=np.float32))
         return np.concatenate(parts)
 
-    def _apply_prosody_audio(self, wav_np: np.ndarray, rate: float = 1.0, volume_gain: float = 1.0) -> np.ndarray:
+    def _apply_prosody_audio(
+        self,
+        wav_np: np.ndarray,
+        rate: float = 1.0,
+        volume_gain: float = 1.0,
+        whisper: bool = False,
+    ) -> np.ndarray:
         out = wav_np
+        filters: list[str] = []
         if abs(rate - 1.0) > 0.03 and len(out) > int(0.15 * self.sample_rate):
             atempo = float(np.clip(rate, 0.6, 1.6))
+            filters.append(f"atempo={atempo:.3f}")
+        if whisper and len(out) > int(0.10 * self.sample_rate):
+            filters.append("highpass=f=450,lowpass=f=3600")
+
+        if filters:
             with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as fin, tempfile.NamedTemporaryFile(
                 suffix=".wav", delete=False
             ) as fout:
@@ -168,12 +190,12 @@ class AkalVoiceEngine:
             try:
                 sf.write(in_p, out, self.sample_rate)
                 subprocess.run(
-                    ["ffmpeg", "-y", "-loglevel", "error", "-i", in_p, "-filter:a", f"atempo={atempo:.3f}", out_p],
+                    ["ffmpeg", "-y", "-loglevel", "error", "-i", in_p, "-filter:a", ",".join(filters), out_p],
                     check=True,
                 )
-                stretched, _ = sf.read(out_p, dtype="float32")
-                if len(stretched) > 0:
-                    out = np.asarray(stretched, dtype=np.float32)
+                processed, _ = sf.read(out_p, dtype="float32")
+                if len(processed) > 0:
+                    out = np.asarray(processed, dtype=np.float32)
             except Exception:
                 pass
             finally:
@@ -184,6 +206,18 @@ class AkalVoiceEngine:
         if abs(volume_gain - 1.0) > 0.02:
             out = np.clip(out * float(volume_gain), -0.98, 0.98).astype(np.float32)
         return out
+
+    def _load_event_clip(self, event_name: str) -> np.ndarray | None:
+        """Load optional short audio event clip (e.g. sfx/laugh.wav or voices/sfx/laugh.wav)."""
+        for base_dir in (SFX_DIR, VOICES_DIR / "sfx"):
+            for ext in (".wav", ".ogg", ".mp3"):
+                cand = base_dir / f"{event_name}{ext}"
+                if cand.is_file():
+                    try:
+                        return self._load_audio_1d(str(cand), max_seconds=3.0)
+                    except Exception:
+                        continue
+        return None
 
     def _generate_segment(self, seg_text: str, seg_lang: str, temp: float, resolved_voice) -> np.ndarray:
         word_count = max(1, len(seg_text.split()))
@@ -238,6 +272,20 @@ class AkalVoiceEngine:
                     if pause_after:
                         pause_after[-1] += item.pause_ms
                     continue
+                if item.kind == "event":
+                    clip = self._load_event_clip(item.event_name)
+                    if clip is not None and len(clip) > 0:
+                        raw_chunks.append(clip)
+                        pause_after.append(75)
+                    elif pause_after:
+                        pause_after[-1] += item.pause_ms
+                    continue
+
+                emo = _EMOTION_PRESETS.get(item.emotion, _EMOTION_PRESETS["neutral"])
+                eff_rate = float(np.clip(item.rate * emo["rate"], 0.6, 1.6))
+                eff_vol = float(np.clip(item.volume_gain * emo["volume"], 0.3, 2.0))
+                eff_temp = float(np.clip(seg_temp + emo["temp_delta"], 0.30, 0.90))
+
                 item_lang = item.lang or lang
                 if normalize and item_lang == "id" and bilingual_ar:
                     sub_segs = segment_bilingual_tts(item.text)
@@ -249,8 +297,13 @@ class AkalVoiceEngine:
                 for sub_lang, sub_text in sub_segs:
                     if not sub_text.strip():
                         continue
-                    chunk = self._generate_segment(sub_text, sub_lang, seg_temp, resolved_voice)
-                    chunk = self._apply_prosody_audio(chunk, rate=item.rate, volume_gain=item.volume_gain)
+                    chunk = self._generate_segment(sub_text, sub_lang, eff_temp, resolved_voice)
+                    chunk = self._apply_prosody_audio(
+                        chunk,
+                        rate=eff_rate,
+                        volume_gain=eff_vol,
+                        whisper=bool(emo["whisper"]),
+                    )
                     raw_chunks.append(chunk)
                     pause_after.append(75)
                     clean_parts.append(sub_text)
