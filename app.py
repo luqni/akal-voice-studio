@@ -118,7 +118,8 @@ HTML_PAGE = """<!doctype html>
         <div>
           <label for="voice">Preset Suara</label>
           <select id="voice">
-            <option value="id">Indonesian Default (id)</option>
+            <option value="akal_v2_neutral" selected>Akal-Voice v2 Indonesian (Terbaru)</option>
+            <option value="id">Indonesian v1 Default (id)</option>
           </select>
         </div>
         <div>

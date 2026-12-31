@@ -24,6 +24,8 @@ from ssml_parser import has_ssml, parse_ssml
 AUDIO_EXTS = {".wav", ".ogg", ".oga", ".mp3", ".flac", ".m4a", ".opus"}
 VOICES_DIR = Path(__file__).resolve().parent / "voices"
 SFX_DIR = Path(__file__).resolve().parent / "sfx"
+HF_VOICE_REPO = "akal-lm/Akal-Voice-ID"
+DEFAULT_V2_VOICE = "akal_v2_neutral"
 
 _EMOTION_PRESETS = {
     "neutral": {"rate": 1.0, "volume": 1.0, "pitch": 0.0, "temp_delta": 0.0, "whisper": False},
@@ -75,9 +77,29 @@ class AkalVoiceEngine:
             np.save(saved_path, latent)
         return latent, saved_path
 
-    def _prepare_voice(self, voice: Optional[str], max_seconds: float = 5.0):
-        if not voice:
+    def _resolve_v2_voice_path(self) -> Optional[str]:
+        local_npy = VOICES_DIR / f"{DEFAULT_V2_VOICE}.npy"
+        if local_npy.is_file():
+            return str(local_npy)
+        try:
+            from huggingface_hub import hf_hub_download
+
+            downloaded = hf_hub_download(
+                repo_id=HF_VOICE_REPO,
+                filename=f"voices_v2/{DEFAULT_V2_VOICE}.npy",
+            )
+            VOICES_DIR.mkdir(parents=True, exist_ok=True)
+            local_npy.write_bytes(Path(downloaded).read_bytes())
+            return str(local_npy)
+        except Exception:
             return None
+
+    def _prepare_voice(self, voice: Optional[str], max_seconds: float = 5.0):
+        if not voice or voice in {DEFAULT_V2_VOICE, "v2"}:
+            v2_path = self._resolve_v2_voice_path()
+            if v2_path:
+                return v2_path
+            return None if not voice else "id"
         p = Path(voice)
         # Cek preset lokal tersimpan di akal_voice/voices/<name>.npy
         if not p.is_file():
